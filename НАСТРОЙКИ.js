@@ -7,7 +7,7 @@ window.НАСТРОЙКИ_САЙТА = {
       имя:      "Анатолий",
       телефон:  "+7 (913) 880-30-36",
       телеграм: "petrenko_anatoly",
-      макс:     "support"
+      макс:     "https://max.ru/u/f9LHodD0cOKXFG3LNjcGTlRK24ICryeV0CykOxuDqUSjfvc-4Le3NPOeTA4"
     }
     // Пример второго организатора (уберите // в начале строк, чтобы включить):
     // ,{
