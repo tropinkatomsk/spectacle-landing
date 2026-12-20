@@ -312,18 +312,34 @@ sVk.pathname = '/share.php';
 sVk.searchParams.set('url', publicUrl);
 sVk.searchParams.set('comment', shareText);
 
-const sOk = new URL('https://connect.ok' + '.ru');
-sOk.pathname = '/offer';
-sOk.searchParams.set('url', publicUrl);
-
 const shareTgBtn = document.getElementById('shareTgBtn');
 const shareVkBtn = document.getElementById('shareVkBtn');
-const shareOkBtn = document.getElementById('shareOkBtn');
+const shareMaxBtn = document.getElementById('shareMaxBtn');
 const nativeShareBtn = document.getElementById('nativeShareBtn');
 
 if (shareTgBtn) shareTgBtn.href = sTg.toString();
 if (shareVkBtn) shareVkBtn.href = sVk.toString();
-if (shareOkBtn) shareOkBtn.href = sOk.toString();
+
+if (shareMaxBtn) {
+    shareMaxBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        if (isMobile && navigator.share) {
+            try {
+                await navigator.share({ title: shareTitle, text: shareText, url: publicUrl });
+                return;
+            } catch {}
+        }
+        try {
+            await navigator.clipboard.writeText(shareText + '\n' + publicUrl);
+            const toast = document.getElementById('shareToast');
+            if (toast) {
+                toast.textContent = 'Приглашение скопировано — вставьте в MAX ✓';
+                setTimeout(() => { toast.textContent = ''; }, 3500);
+            }
+        } catch {}
+        window.open('https://max.ru', '_blank', 'noopener');
+    });
+}
 
 if (isMobile && navigator.share && nativeShareBtn) {
     document.body.classList.add('has-native-share');
