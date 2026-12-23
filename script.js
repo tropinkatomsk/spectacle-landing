@@ -7,7 +7,118 @@ if (!конфиг) {
 const заголовки = конфиг.ЗАГОЛОВКИ;
 const организаторы = конфиг.ОРГАНИЗАТОРЫ || new Array();
 const чистыйТелефон = (тел) => '+' + String(тел).replace(/\D/g, '');
+function copyTextSafe(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, 99999);
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch {}
+    document.body.removeChild(ta);
+    try { window.getSelection()?.removeAllRanges(); } catch {}
+    if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+        copied = true;
+    }
+    return copied;
+}
+
+function showMaxHelpModal(titleText, descText, targetUrl) {
+    const finalUrl = targetUrl || ('https://web.max' + '.ru');
+    let box = document.getElementById('maxHelpOverlay');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'maxHelpOverlay';
+        box.className = 'max-help-overlay';
+        box.innerHTML = `
+            <div class="max-help-card" role="dialog" aria-modal="true">
+                <div class="max-help-icon">📋</div>
+                <h4 class="max-help-title" id="maxHelpTitle"></h4>
+                <p class="max-help-desc" id="maxHelpDesc"></p>
+                <p class="max-help-timer" id="maxHelpTimer"></p>
+                <div class="max-help-actions">
+                    <a href="https://max.ru" target="_blank" rel="noopener" class="btn btn-full" id="maxHelpGoBtn">Открыть MAX сейчас ↗</a>
+                    <button type="button" class="btn-ghost btn-full" id="maxHelpCloseBtn">Отмена / закрыть</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(box);
+        const closeBox = () => {
+            clearInterval(box._countdownTimer);
+            box.classList.remove('is-open');
+        };
+        box.addEventListener('click', (e) => { if (e.target === box) closeBox(); });
+        box.querySelector('#maxHelpCloseBtn').addEventListener('click', closeBox);
+        box.querySelector('#maxHelpGoBtn').addEventListener('click', () => {
+            clearInterval(box._countdownTimer);
+            setTimeout(closeBox, 450);
+        });
+    }
+    clearInterval(box._countdownTimer);
+    box.querySelector('#maxHelpTitle').textContent = titleText;
+    box.querySelector('#maxHelpDesc').textContent = descText;
+    const goBtn = box.querySelector('#maxHelpGoBtn');
+    const timerEl = box.querySelector('#maxHelpTimer');
+    goBtn.href = finalUrl;
+
+    let secLeft = 3;
+    timerEl.textContent = `MAX откроется автоматически через ${secLeft} сек…`;
+    box.classList.remove('is-open');
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => box.classList.add('is-open'));
+    });
+
+    box._countdownTimer = setInterval(() => {
+        secLeft -= 1;
+        if (secLeft > 0) {
+            timerEl.textContent = `MAX откроется автоматически через ${secLeft} сек…`;
+        } else {
+            clearInterval(box._countdownTimer);
+            timerEl.textContent = 'Открываем MAX… (если вкладка не открылась, нажмите кнопку ниже)';
+            window.open(finalUrl, '_blank', 'noopener');
+        }
+    }, 1000);
+}
+
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+function getBasePublicUrl() {
+    const og = document.querySelector('meta[property="og:url"]');
+    return window.location.protocol.startsWith('http')
+        ? window.location.href.split('#')[0].split('?')[0]
+        : (og ? og.content : window.location.href.split('#')[0].split('?')[0]);
+}
+
+function getShowSlug(показ, idx) {
+    const m = String(показ.дата_iso || '').match(/^(\d{4}-\d{2}-\d{2})/);
+    const base = m ? m[1] : String(idx + 1);
+    const sameDay = (Array.isArray(конфиг.ПОКАЗЫ) ? конфиг.ПОКАЗЫ : [])
+        .filter((p) => String(p.дата_iso || '').startsWith(base));
+    return sameDay.length > 1 ? `${base}-${idx + 1}` : base;
+}
+
+function buildShowShareUrl(показ, idx) {
+    const base = getBasePublicUrl();
+    const slug = getShowSlug(показ, idx);
+    return `${base}?show=${encodeURIComponent(slug)}`;
+}
+
+function buildShowShareText(показ) {
+    const адрес = String(показ.адрес || '').trim();
+    const адресСтрока = адрес && !/уточня/i.test(адрес) ? ` (${адрес})` : '';
+    return [
+        `Приглашаем на добрую новогоднюю сказку ${заголовки.название} (0+)!`,
+        `📅 ${показ.дата_полно}`,
+        `📍 ${показ.место_полно}${адресСтрока}`,
+        `Вход свободный!`
+    ].join('\n');
+}
 
 const TOMSK_OFFSET = '+07:00';
 const длительностьПоказаМин = Number(конфиг.ДЛИТЕЛЬНОСТЬ_ПОКАЗА_МИН) || 90;
@@ -27,23 +138,49 @@ function icsLocalFromDate(d) {
 
 const uiBadge = document.getElementById('uiBadge');
 if (заголовки.коллектив) {
-    uiBadge.innerHTML = `<span class="badge-troupe">${заголовки.коллектив}</span>`
-        + (заголовки.город ? `<span class="badge-city">${заголовки.город}</span>` : '')
-        + (заголовки.возраст ? `<span class="badge-age">${заголовки.возраст}</span>` : '');
+    const troupeMatch = String(заголовки.коллектив).match(/^(.*?)\s*(«[^»]+»)\s*$/);
+    const troupeHtml = troupeMatch
+        ? `<span class="badge-troupe">${troupeMatch[1]}</span><span class="badge-troupe-name">${troupeMatch[2]}</span>`
+        : `<span class="badge-troupe">${заголовки.коллектив}</span>`;
+    uiBadge.innerHTML = troupeHtml
+        + (заголовки.город ? `<span class="badge-city">${заголовки.город}</span>` : '');
 } else {
     uiBadge.textContent = (заголовки.коллектив || заголовки.плашка || '') || '';
 }
 document.getElementById('uiTitle').textContent = заголовки.название;
-document.getElementById('uiSubtitle').textContent = заголовки.описание;
+const uiSubtitleEl = document.getElementById('uiSubtitle');
+uiSubtitleEl.textContent = заголовки.описание;
+if (заголовки.возраст) {
+    uiSubtitleEl.insertAdjacentHTML("beforeend", ` <span class="badge-age">${заголовки.возраст}</span>`);
+}
 document.getElementById('uiScheduleHeading').textContent = заголовки.заголовок_расписания;
 
+const footerOrg = document.getElementById('footerOrganizer');
+if (footerOrg && организаторы.length > 0 && организаторы[0].имя) {
+    footerOrg.textContent = организаторы[0].имя;
+}
 const footerPhones = document.getElementById('footerPhones');
 организаторы.forEach((орг) => {
     if (!орг.телефон) return;
-    const a = document.createElement('a');
-    a.href = 'tel:' + чистыйТелефон(орг.телефон);
-    a.textContent = (организаторы.length > 1 && орг.имя ? орг.имя + ': ' : '') + орг.телефон;
-    footerPhones.appendChild(a);
+    const label = (организаторы.length > 1 && орг.имя ? орг.имя + ': ' : '') + орг.телефон;
+    if (isMobile) {
+        const a = document.createElement('a');
+        a.className = 'footer-phone-interactive';
+        a.href = 'tel:' + чистыйТелефон(орг.телефон);
+        a.textContent = label;
+        footerPhones.appendChild(a);
+    } else {
+        const span = document.createElement('span');
+        span.className = 'footer-phone-interactive';
+        span.textContent = label;
+        span.addEventListener('click', () => {
+            if (copyTextSafe(орг.телефон)) {
+                span.textContent = 'Скопировано ✓';
+                setTimeout(() => { span.textContent = label; }, 2000);
+            }
+        });
+        footerPhones.appendChild(span);
+    }
 });
 
 const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
@@ -58,7 +195,7 @@ const списокПоказов = Array.isArray(конфиг.ПОКАЗЫ) ? к
 if (списокПоказов.length === 0) {
     scheduleList.innerHTML = '<div class="side-item is-past"><span>Расписание уточняется</span><div class="side-right"><strong>Следите за обновлениями</strong></div></div>';
 } else {
-списокПоказов.forEach((показ) => {
+списокПоказов.forEach((показ, idx) => {
     const датаПоказа = parseEventDate(показ.дата_iso);
     const прошёл = датаПоказа.getTime() < сейчасTs;
     const ближайший = !прошёл && !ближайшийНайден;
@@ -68,7 +205,7 @@ if (списокПоказов.length === 0) {
     btn.type = 'button';
     btn.className = 'side-item' + (прошёл ? ' is-past' : '') + (ближайший ? ' is-nearest' : '');
     btn.innerHTML = `<span>${показ.дата_кратко}${прошёл ? ' • прошёл' : ''}</span><div class="side-right"><strong>${показ.место_кратко}</strong><span class="side-hint">${ближайший ? 'Скоро →' : 'Адрес →'}</span></div>`;
-    btn.addEventListener('click', () => открытьМодалку(показ));
+    btn.addEventListener('click', () => открытьМодалку(показ, idx));
     scheduleList.appendChild(btn);
     });
 }
@@ -98,7 +235,7 @@ function unlockBodyScroll() {
     window.scrollTo(0, savedScrollY);
 }
 
-function открытьМодалку(показ) {
+function открытьМодалку(показ, показIdx) {
     lastFocusedEl = document.activeElement;
     lockBodyScroll();
     текущийПоказ = показ;
@@ -109,6 +246,54 @@ function открытьМодалку(показ) {
     document.getElementById('modalDateText').textContent = показ.дата_полно + ' • Вход свободный (0+)';
     document.getElementById('modalAddrText').textContent = 'Адрес: ' + показ.адрес;
     текстОтметки = `Здравствуйте! Планируем прийти на спектакль ${заголовки.название} — ${показ.дата_полно} (${показ.место_полно}).`;
+
+    const oldOrgBlock = rsvpGrid.parentElement?.querySelector('.modal-organizers-box');
+    if (oldOrgBlock) oldOrgBlock.remove();
+
+    const orgBox = document.createElement('div');
+    orgBox.className = 'modal-organizers-box';
+    организаторы.forEach((орг) => {
+        if (!орг.имя && !орг.телефон) return;
+        const row = document.createElement('div');
+        row.className = 'modal-organizer-row';
+
+        if (орг.имя) {
+            const nameEl = document.createElement('span');
+            nameEl.className = 'modal-org-name';
+            nameEl.textContent = орг.имя;
+            row.appendChild(nameEl);
+        }
+
+        if (орг.телефон) {
+            if (isMobile) {
+                const telLink = document.createElement('a');
+                telLink.className = 'modal-org-phone';
+                telLink.href = 'tel:' + чистыйТелефон(орг.телефон);
+                telLink.textContent = орг.телефон;
+                row.appendChild(telLink);
+            } else {
+                const telSpan = document.createElement('span');
+                telSpan.className = 'modal-org-phone';
+                telSpan.textContent = орг.телефон;
+                telSpan.addEventListener('click', () => {
+                    if (copyTextSafe(орг.телефон)) {
+                        telSpan.textContent = 'Скопировано ✓';
+                        setTimeout(() => { telSpan.textContent = орг.телефон; }, 2000);
+                        const toast = document.getElementById('rsvpToast');
+                        if (toast) {
+                            toast.textContent = `Номер ${орг.телефон} скопирован ✓`;
+                            setTimeout(() => { toast.textContent = ''; }, 3200);
+                        }
+                    }
+                });
+                row.appendChild(telSpan);
+            }
+        }
+        orgBox.appendChild(row);
+    });
+    if (orgBox.children.length > 0 && rsvpGrid.parentElement) {
+        rsvpGrid.parentElement.insertBefore(orgBox, rsvpGrid);
+    }
 
     rsvpGrid.innerHTML = '';
     const тгЛюди = организаторы.filter((о) => о.телеграм);
@@ -139,15 +324,30 @@ function открытьМодалку(показ) {
         if (!isMobile) { maxBtn.target = '_blank'; maxBtn.rel = 'noopener'; }
         maxBtn.className = 'btn btn-rsvp';
         maxBtn.textContent = максЛюди.length > 1 && орг.имя ? `MAX (${орг.имя})` : 'MAX';
-        maxBtn.addEventListener('click', async (e) => {
-            try {
-                await navigator.clipboard.writeText(текстОтметки);
-                const toast = document.getElementById('rsvpToast');
-                if (toast) {
-                    toast.textContent = 'Текст отметки скопирован — вставьте в MAX ✓';
-                    setTimeout(() => { toast.textContent = ''; }, 3500);
-                }
-            } catch {}
+        maxBtn.addEventListener('click', (e) => {
+            const ok = copyTextSafe(текстОтметки);
+            const origLabel = maxBtn.textContent;
+            if (ok) {
+                maxBtn.textContent = 'Скопировано! Вставьте в чат ✓';
+                setTimeout(() => { maxBtn.textContent = origLabel; }, 4000);
+            }
+            const msg = ok
+                ? 'Текст отметки скопирован! Просто нажмите «Вставить» (Ctrl+V) в чате MAX ✓'
+                : 'Откройте чат MAX и напишите дату и место показа';
+            const toast = document.getElementById('rsvpToast');
+            if (toast) {
+                toast.textContent = msg;
+                setTimeout(() => { toast.textContent = ''; }, 6500);
+            }
+            if (!isMobile) {
+                e.preventDefault();
+                showMaxHelpModal(
+                    'Текст отметки скопирован!',
+                    'Мы уже скопировали сообщение с датой и местом показа. Нажмите «Открыть MAX» и вставьте его в чат (Ctrl+V).',
+                    maxBtn.href
+                );
+                return;
+            }
             if (isMobile) {
                 e.preventDefault();
                 const webTarget = maxBtn.href;
@@ -168,7 +368,7 @@ function открытьМодалку(показ) {
     });
 
     const первыйТел = организаторы.find((о) => о.телефон);
-    if (первыйТел) {
+    if (первыйТел && isMobile) {
         const smsBtn = document.createElement('a');
         smsBtn.className = 'btn btn-rsvp';
         smsBtn.href = 'sms:' + чистыйТелефон(первыйТел.телефон) + '?body=' + encodeURIComponent(текстОтметки);
@@ -176,29 +376,85 @@ function открытьМодалку(показ) {
         rsvpGrid.appendChild(smsBtn);
     }
 
+    const idx = typeof показIdx === 'number' ? показIdx : списокПоказов.indexOf(показ);
+    const urlШеринга = buildShowShareUrl(показ, idx);
+    const текстШеринга = buildShowShareText(показ);
+    const полныйТекст = `${текстШеринга}\n\n${urlШеринга}`;
+
     const поделитьсяBtn = document.createElement('button');
     поделитьсяBtn.type = 'button';
     поделитьсяBtn.className = 'btn-ghost btn-full';
-    поделитьсяBtn.textContent = '🔗 Поделиться';
-    поделитьсяBtn.addEventListener('click', async () => {
-        const og = document.querySelector('meta[property="og:url"]');
-        const urlШеринга = window.location.protocol.startsWith('http')
-            ? window.location.href.split('?')[0]
-            : (og ? og.content : window.location.href);
-        const текстШеринга = заголовки.текст_приглашения
-            || `Приглашаем на спектакль ${заголовки.название} (0+)! Вход свободный!`;
-        const заголовокШеринга = 'Спектакль ' + заголовки.название + ' (0+)';
-        if (navigator.share) {
-            try { await navigator.share({ title: заголовокШеринга, text: текстШеринга, url: urlШеринга }); return; } catch {}
-        }
-        try {
-            await navigator.clipboard.writeText(текстШеринга + '\n' + urlШеринга);
+    поделитьсяBtn.textContent = '🔗 Поделиться этим показом';
+
+    const modalSharePanel = document.createElement('div');
+    modalSharePanel.className = 'modal-share-panel';
+    modalSharePanel.hidden = true;
+
+    if (!isMobile) {
+        const tgShowUrl = new URL('https://t' + '.me');
+        tgShowUrl.pathname = '/share/url';
+        tgShowUrl.searchParams.set('url', urlШеринга);
+        tgShowUrl.searchParams.set('text', текстШеринга);
+
+        const vkShowUrl = new URL('https://vk' + '.com');
+        vkShowUrl.pathname = '/share.php';
+        vkShowUrl.searchParams.set('url', urlШеринга);
+        vkShowUrl.searchParams.set('comment', текстШеринга);
+
+        const tgIcon = document.getElementById('shareTgBtn')?.innerHTML || 'TG';
+        const vkIcon = document.getElementById('shareVkBtn')?.innerHTML || 'VK';
+        const maxIcon = document.getElementById('shareMaxBtn')?.innerHTML || 'MAX';
+        const copyIcon = document.getElementById('shareCopyBtn')?.innerHTML || '📋';
+
+        modalSharePanel.innerHTML = `
+            <a href="${tgShowUrl.toString()}" target="_blank" rel="noopener" class="share-icon-btn" title="Отправить в Telegram" aria-label="Telegram">${tgIcon}</a>
+            <a href="${vkShowUrl.toString()}" target="_blank" rel="noopener" class="share-icon-btn" title="Поделиться ВКонтакте" aria-label="ВКонтакте">${vkIcon}</a>
+            <button type="button" class="share-icon-btn" data-action="max" title="Поделиться в MAX" aria-label="MAX">${maxIcon}</button>
+            <button type="button" class="share-icon-btn" data-action="copy" title="Скопировать приглашение" aria-label="Скопировать">${copyIcon}</button>
+        `;
+
+        modalSharePanel.querySelector('[data-action="max"]')?.addEventListener('click', () => {
+            copyTextSafe(полныйТекст);
+            showMaxHelpModal(
+                'Приглашение на показ скопировано!',
+                'Текст приглашения и прямая ссылка на этот показ уже в буфере обмена. Откройте MAX, выберите нужный чат и нажмите Ctrl+V.',
+                'https://web.max' + '.ru'
+            );
+        });
+
+        modalSharePanel.querySelector('[data-action="copy"]')?.addEventListener('click', () => {
+            const ok = copyTextSafe(полныйТекст);
             const toast = document.getElementById('rsvpToast');
-            if (toast) { toast.textContent = 'Приглашение и ссылка скопированы ✓'; setTimeout(() => { toast.textContent = ''; }, 3500); }
-        } catch {}
+            if (toast) {
+                toast.textContent = ok
+                    ? 'Приглашение на этот показ и ссылка скопированы ✓'
+                    : 'Не удалось скопировать ссылку';
+                setTimeout(() => { toast.textContent = ''; }, 3500);
+            }
+        });
+    }
+
+    поделитьсяBtn.addEventListener('click', async () => {
+        if (isMobile && navigator.share) {
+            try { await navigator.share({ text: полныйТекст }); return; } catch (err) {
+                if (err && err.name === 'AbortError') return;
+            }
+        }
+        if (!isMobile) {
+            modalSharePanel.hidden = !modalSharePanel.hidden;
+            return;
+        }
+        const ok = copyTextSafe(полныйТекст);
+        const toast = document.getElementById('rsvpToast');
+        if (toast) {
+            toast.textContent = ok
+                ? 'Приглашение на этот показ и ссылка скопированы ✓'
+                : 'Не удалось скопировать ссылку';
+            setTimeout(() => { toast.textContent = ''; }, 3500);
+        }
     });
     callBookList.innerHTML = '';
-    const телЛюди = организаторы.filter((о) => о.телефон);
+    const телЛюди = isMobile ? организаторы.filter((о) => о.телефон) : [];
     телЛюди.forEach((орг) => {
         const a = document.createElement('a');
         a.className = 'btn-ghost btn-full';
@@ -206,7 +462,15 @@ function открытьМодалку(показ) {
         a.textContent = телЛюди.length > 1 && орг.имя ? `📞 ${орг.имя}` : '📞 Позвонить организатору';
         callBookList.appendChild(a);
     });
-    callBookList.appendChild(поделитьсяBtn);
+    if (!isMobile) {
+        const shareTitle = document.createElement('div');
+        shareTitle.className = 'modal-share-title';
+        shareTitle.textContent = 'Поделиться этим показом:';
+        modalSharePanel.hidden = false;
+        callBookList.append(shareTitle, modalSharePanel);
+    } else {
+        callBookList.appendChild(поделитьсяBtn);
+    }
 
     const адресТекст = String(показ.адрес || '').trim();
     const адресНеУточнён = !адресТекст || /уточня/i.test(адресТекст);
@@ -244,6 +508,10 @@ function закрытьМодалку() {
     modal.classList.remove('active');
     modal.setAttribute('aria-hidden', 'true');
     unlockBodyScroll();
+    if (window.history && window.history.replaceState && window.location.search.includes('show=')) {
+        const cleanUrl = window.location.pathname + window.location.hash;
+        window.history.replaceState(null, '', cleanUrl);
+    }
     if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') lastFocusedEl.focus();
 }
 closeModalBtn.addEventListener('click', закрытьМодалку);
@@ -321,14 +589,15 @@ if (shareVkBtn) shareVkBtn.href = sVk.toString();
 
 const shareMaxBtn = document.getElementById('shareMaxBtn');
 if (shareMaxBtn) {
-    const sMax = new URL('https://max' + '.ru');
-    sMax.pathname = '/:share';
-    sMax.searchParams.set('text', shareText + '\n' + publicUrl);
-    shareMaxBtn.href = sMax.toString();
-    shareMaxBtn.addEventListener('click', () => {
-        if (navigator.clipboard) {
-            navigator.clipboard.writeText(shareText + '\n' + publicUrl).catch(() => {});
-        }
+    shareMaxBtn.href = 'https://web.max' + '.ru';
+    shareMaxBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        copyTextSafe(shareText + '\n' + publicUrl);
+        showMaxHelpModal(
+            'Приглашение на афишу скопировано!',
+            'Текст приглашения и ссылка уже в буфере обмена. Нажмите «Открыть MAX», выберите чат и вставьте сообщение (Ctrl+V).',
+            'https://web.max' + '.ru'
+        );
     });
 }
 if (isMobile && navigator.share && nativeShareBtn) {
@@ -337,9 +606,7 @@ if (isMobile && navigator.share && nativeShareBtn) {
     nativeShareBtn.addEventListener('click', async () => {
         try {
             await navigator.share({
-                title: shareTitle,
-                text: shareText,
-                url: publicUrl
+                text: `${shareText}\n\n${publicUrl}`
             });
         } catch {}
     });
@@ -351,13 +618,13 @@ if (isMobile && navigator.share && nativeShareBtn) {
     });
 }
 
-document.getElementById('shareCopyBtn').addEventListener('click', async () => {
-    try {
-        await navigator.clipboard.writeText(shareText + '\n' + publicUrl);
-        const toast = document.getElementById('shareToast');
+document.getElementById('shareCopyBtn').addEventListener('click', () => {
+    const ok = copyTextSafe(shareText + '\n' + publicUrl);
+    const toast = document.getElementById('shareToast');
+    if (toast && ok) {
         toast.textContent = 'Приглашение и ссылка скопированы ✓';
         setTimeout(() => { toast.textContent = ''; }, 3000);
-    } catch {}
+    }
 });
 
 // Золотая пыльца (непрерывная, 0.5x буфер + спрайт)
@@ -442,3 +709,213 @@ if (canvas && !isSlowNet) {
     });
     if (!document.hidden) startDust();
 }
+
+// Автооткрытие конкретного показа по ссылке ?show=YYYY-MM-DD
+(function autoOpenRequestedShow() {
+    if (!списокПоказов.length) return;
+    const req = new URLSearchParams(window.location.search).get('show');
+    if (!req) return;
+    const targetIdx = списокПоказов.findIndex((p, i) => getShowSlug(p, i) === req);
+    if (targetIdx !== -1) {
+        открытьМодалку(списокПоказов[targetIdx], targetIdx);
+    }
+})();
+
+// Поддержка #scroll=<px> для раскадровки экранов в site-preview
+(function () {
+  function applyHashScroll() {
+    const m = location.hash.match(/scroll=(\d+)/);
+    if (m) {
+      window.scrollTo(0, parseInt(m[1], 10));
+    }
+  }
+  window.addEventListener("load", applyHashScroll);
+  window.addEventListener("hashchange", applyHashScroll);
+  applyHashScroll();
+})();
+
+(function initChristmasMagic() {
+    const layer = document.getElementById('magicSceneLayer');
+    if (!layer) return;
+    const IMG_W = 2650, IMG_H = 1489;
+
+    function getImgRect() {
+        const bgEl = document.querySelector('.bear-bg') || layer;
+        const rect = bgEl.getBoundingClientRect();
+        const isWide = window.innerWidth >= 921;
+        if (isWide) {
+            // На широком экране .bear-bg имеет transform: scale(1.12), поэтому rect уже включает масштаб 1.12
+            const cw = window.innerWidth;
+            const ch = window.innerHeight;
+            const sc = 1.12;
+            const base = Math.max(cw / IMG_W, ch / IMG_H);
+            const dw = IMG_W * base;
+            const dh = IMG_H * base;
+            const shiftX = (window.innerWidth >= 768 && window.innerWidth <= 1280 && window.innerWidth > window.innerHeight) ? -175 : 0;
+            const ox = cw * 0.50 + ((cw - dw) * 0.50 - cw * 0.50) * sc + shiftX;
+            const oy = ch * 0.15 + ((ch - dh) * 0.18 - ch * 0.15) * sc;
+            return { x: ox, y: oy, w: dw * sc, h: dh * sc };
+        }
+        const cw = rect.width;
+        const ch = rect.height;
+        const posX = 0.58;
+        const posY = window.innerWidth >= 621 ? 0.24 : 0.28;
+        const base = Math.max(cw / IMG_W, ch / IMG_H);
+        const dw = IMG_W * base;
+        const dh = IMG_H * base;
+        return {
+            x: (cw - dw) * posX,
+            y: (ch - dh) * posY,
+            w: dw,
+            h: dh
+        };
+    }
+
+    function place(el, nx, ny, nw, nh, r) {
+        el.style.left = `${r.x + nx * r.w}px`; el.style.top = `${r.y + ny * r.h}px`;
+        el.style.width = `${nw * r.w}px`; el.style.height = `${nh * r.h}px`;
+    }
+
+    function sparks(cx, cy, count = 28, upOnly = false) {
+        for (let i = 0; i < count; i++) {
+            const s = document.createElement('span');
+            s.className = 'magic-spark';
+            const a = upOnly ? (-Math.PI / 2 + (Math.random() - 0.5) * 1.1) : (Math.random() * Math.PI * 2);
+            const dist = upOnly ? (45 + Math.random() * 95) : (40 + Math.random() * 140);
+            s.style.left = `${cx + (Math.random() - 0.5) * 24}px`;
+            s.style.top = `${cy + (Math.random() - 0.5) * 20}px`;
+            s.style.setProperty('--dx', `${Math.cos(a) * dist}px`);
+            s.style.setProperty('--dy', `${Math.sin(a) * dist}px`);
+            s.style.setProperty('--fly-dur', `${0.9 + Math.random() * 0.9}s`);
+            layer.appendChild(s);
+            setTimeout(() => s.remove(), 1900);
+        }
+    }
+
+    const mirrorGlow = document.createElement('div'); mirrorGlow.className = 'magic-mirror-glow';
+    mirrorGlow.innerHTML = '<div class="mirror-water-surface"></div><div class="mirror-water-sheen"></div>';
+    const mirrorWaterEl = mirrorGlow.querySelector('.mirror-water-surface');
+    const garlandLayer = document.createElement('div'); garlandLayer.className = 'magic-garland-layer';
+    const coords = [
+        [0.75, 0.325], [0.665, 0.325], [0.675, 0.51],
+        [0.645, 0.375], [0.69, 0.645], [0.695, 0.705], [0.695, 0.52]
+    ];
+    const bulbEls = coords.map(([bx, by], i) => {
+        const b = document.createElement('span'); b.className = 'garland-bulb';
+        b.style.setProperty('--dur', `1.8s`);
+        b.style.setProperty('--delay', `${(i * 0.30).toFixed(2)}s`);
+        garlandLayer.appendChild(b);
+        return { el: b, bx, by };
+    });
+
+    const spotMirror = document.createElement('div'); spotMirror.className = 'magic-hotspot'; spotMirror.title = 'Прикоснуться к волшебному зеркалу';
+    const spotGarland = document.createElement('div'); spotGarland.className = 'magic-hotspot'; spotGarland.title = 'Зажечь рождественскую гирлянду';
+    const mirrorPolyPts = [
+        [0.4585,0.0017],[0.4531,0.0088],[0.4474,0.0148],[0.4422,0.0205],[0.4375,0.03],[0.4335,0.0367],[0.4275,0.0473],[0.421,0.0576],
+        [0.4162,0.0678],[0.413,0.0813],[0.4083,0.095],[0.4049,0.1056],[0.4047,0.1165],[0.4015,0.1268],[0.4013,0.1455],[0.3997,0.1709],
+        [0.3993,0.2211],[0.3941,0.6037],[0.3989,0.6022],[0.4025,0.6021],[0.4052,0.6021],[0.4084,0.6021],[0.4116,0.6034],[0.4147,0.604],
+        [0.4182,0.6063],[0.4206,0.6081],[0.4234,0.6044],[0.4254,0.6017],[0.4279,0.5997],[0.4299,0.5982],[0.4324,0.5982],[0.4353,0.5984],
+        [0.4384,0.6001],[0.4406,0.6019],[0.4431,0.6054],[0.4458,0.6087],[0.449,0.6137],[0.4513,0.6176],[0.4526,0.6226],[0.4536,0.6283],
+        [0.4548,0.6335],[0.455,0.6399],[0.455,0.6462],[0.4543,0.6522],[0.4536,0.6584],[0.4539,0.6631],[0.455,0.6654],[0.4563,0.6687],
+        [0.4563,0.6718],[0.4567,0.6747],[0.4573,0.678],[0.4583,0.6811],[0.4602,0.6819],[0.462,0.6848],[0.4623,0.6889],[0.4616,0.6928],
+        [0.4617,0.6967],[0.4621,0.7002],[0.4621,0.704],[0.4623,0.7103],[0.4621,0.7167],[0.4621,0.7221],[0.4609,0.7274],[0.4588,0.7322],
+        [0.4578,0.7386],[0.4555,0.7437],[0.453,0.7477],[0.4506,0.752],[0.4488,0.7567],[0.4513,0.7596],[0.4531,0.7648],[0.4536,0.7701],
+        [0.4536,0.7742],[0.4563,0.7779],[0.4586,0.7806],[0.4599,0.7845],[0.46,0.7885],[0.46,0.7936],[0.462,0.7971],[0.4641,0.8012],
+        [0.4636,0.8041],[0.4663,0.8054],[0.4678,0.8091],[0.4695,0.812],[0.468,0.815],[0.4695,0.8186],[0.4706,0.8237],[0.4729,0.8291],
+        [0.4751,0.8357],[0.4762,0.8416],[0.4776,0.8491],[0.4798,0.8546],[0.4813,0.8577],[0.4819,0.8624],[0.4841,0.867],[0.4842,0.8709],
+        [0.4847,0.8746],[0.4855,0.8794],[0.4871,0.8851],[0.4884,0.8903],[0.4886,0.8962],[0.4887,0.9014],[0.4895,0.9076],[0.4895,0.9148],
+        [0.4893,0.9224],[0.4876,0.9288],[0.4851,0.9364],[0.6289,0.9368],[0.6294,0.8865],[0.6337,0.1148],[0.6337,0.0902],[0.6326,0.0781],
+        [0.632,0.0688],[0.6306,0.0616],[0.63,0.0544],[0.629,0.0471],[0.6282,0.0414],[0.6264,0.035],[0.6244,0.0288],[0.6222,0.022],
+        [0.6204,0.0162],[0.6177,0.0105],[0.6164,0.0068],[0.6146,0.002],[0.6134,0]
+    ];
+    const xs = mirrorPolyPts.map(p => p[0]), ys = mirrorPolyPts.map(p => p[1]);
+    const mMinX = Math.min(...xs), mMinY = Math.min(...ys);
+    const mW = Math.max(...xs) - mMinX, mH = Math.max(...ys) - mMinY;
+    const mirrorClipPath = "polygon(" + mirrorPolyPts.map(([px, py]) =>
+        `${(((px - mMinX) / mW) * 100).toFixed(2)}% ${(((py - mMinY) / mH) * 100).toFixed(2)}%`
+    ).join(", ") + ")";
+    mirrorGlow.style.clipPath = mirrorClipPath;
+    spotMirror.style.clipPath = mirrorClipPath;
+
+    layer.append(mirrorGlow, garlandLayer, spotMirror, spotGarland);
+
+    let garlandOn = false;
+
+    let mirrorMelodyIdx = 0;
+    let rippleRaf = null;
+    const turbEl = document.getElementById('mirrorTurb');
+    const dispEl = document.getElementById('mirrorDisp');
+    const mirrorMelodies = [
+        [523.25, 659.25, 783.99, 1046.50, 987.77, 783.99],
+        [659.25, 783.99, 987.77, 1174.66, 1046.50, 880.00],
+        [783.99, 659.25, 880.00, 1046.50, 1318.51, 1046.50]
+    ];
+
+    function triggerWaterRipple(clientX, clientY) {
+        mirrorGlow.classList.add('is-active');
+        const mr = mirrorGlow.getBoundingClientRect();
+        const lx = clientX - mr.left;
+        const ly = clientY - mr.top;
+
+        if (rippleRaf) cancelAnimationFrame(rippleRaf);
+        const start = performance.now();
+        const duration = 4200;
+        function step(now) {
+            const p = Math.min(1, (now - start) / duration);
+            const ease = Math.pow(1 - p, 1.45);
+            const waveOsc = Math.sin(p * Math.PI * 11) * 0.22 + 0.78;
+            const scaleVal = (28 * ease * waveOsc).toFixed(2);
+            const freqX = (0.011 + p * 0.014).toFixed(4);
+            const freqY = (0.016 + p * 0.020).toFixed(4);
+            if (dispEl) dispEl.setAttribute('scale', scaleVal);
+            if (turbEl) turbEl.setAttribute('baseFrequency', `${freqX} ${freqY}`);
+            if (p < 1) {
+                rippleRaf = requestAnimationFrame(step);
+            } else {
+                if (dispEl) dispEl.setAttribute('scale', '0');
+                mirrorGlow.classList.remove('is-active');
+                rippleRaf = null;
+            }
+        }
+        rippleRaf = requestAnimationFrame(step);
+    }
+
+    spotMirror.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerWaterRipple(e.clientX, e.clientY);
+        sparks(e.clientX, e.clientY, 26, false);
+        const notes = mirrorMelodies[mirrorMelodyIdx % mirrorMelodies.length];
+        mirrorMelodyIdx += 1;
+    });
+
+    spotGarland.addEventListener('click', (e) => {
+        e.stopPropagation();
+        garlandOn = !garlandOn;
+        garlandLayer.classList.toggle('is-active', garlandOn);
+        if (garlandOn) {
+            const r = spotGarland.getBoundingClientRect();
+            sparks(r.left + r.width * 0.5, r.top + r.height * 0.5, 18, false);
+        } else {
+        }
+    });
+    function layout() {
+        const r = getImgRect();
+        // Зелёный контур: Зеркало
+        place(spotMirror, mMinX, mMinY, mW, mH, r);
+        place(mirrorGlow, mMinX, mMinY, mW, mH, r);
+        if (mirrorWaterEl) {
+            const ml = r.x + mMinX * r.w;
+            const mt = r.y + mMinY * r.h;
+            mirrorWaterEl.style.backgroundSize = `${r.w}px ${r.h}px`;
+            mirrorWaterEl.style.backgroundPosition = `${r.x - ml}px ${r.y - mt}px`;
+        }
+        // Жёлтый контур: Гирлянда и свеча
+        place(spotGarland, 0.675, 0.115, 0.130, 0.220, r);
+        bulbEls.forEach(({ el, bx, by }) => {
+            el.style.left = `${r.x + bx * r.w}px`; el.style.top = `${r.y + by * r.h}px`;
+        });
+    }
+
+    window.addEventListener('resize', layout);
+    layout();
+})();
